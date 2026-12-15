@@ -17,9 +17,39 @@ case "${MACHINE}" in
     ;;
 esac
 
+## Use RTools' zstd and blosc when available, otherwise build the bundled copies
+have_header() {
+  echo "#include <$1>" | ${CC} -E -x c - >/dev/null 2>&1
+}
+have_lib() {
+  echo "int main(void){return 0;}" > conftest.c
+  ${CC} conftest.c -o conftest.exe $1 >/dev/null 2>&1
+  status=$?
+  rm -f conftest.c conftest.exe
+  return ${status}
+}
+
+if have_header zstd.h && have_lib -lzstd; then
+  echo "using RTools zstd"
+  BUILD_ZSTD=""; ZSTD_INCL=""; ZSTD_LIBFLAG="-lzstd"; ZSTD_BUNDLED_INC=""
+else
+  echo "compiling bundled zstd"
+  BUILD_ZSTD="libzstd.a"; ZSTD_INCL="-I. -Icommon"
+  ZSTD_LIBFLAG="../zstd/libzstd.a"; ZSTD_BUNDLED_INC="yes"
+fi
+
+if have_header blosc.h && have_lib -lblosc; then
+  echo "using RTools blosc"
+  BUILD_BLOSC=""; BLOSC_INCL=""; BLOSC_LIBFLAG="-lblosc"
+else
+  echo "compiling bundled blosc"
+  BUILD_BLOSC="libblosc.a"; BLOSC_INCL="-I./lib/blosc-1.20.1"; BLOSC_LIBFLAG="./libblosc.a"
+fi
+
 ## use R to remove SSE2 or AVX2 references from BLOSC Makefiles
 "${R_HOME}/bin${R_ARCH_BIN}/Rscript.exe" -e 'lines <- gsub("@M?AVX2[A-Z_]*@", "", readLines("src/blosc/lib/blosc-1.20.1/Makefile.in"));
              lines <- gsub("@M?SSE2[A-Z_]*@", "", lines);
+             if (!nzchar("'"${ZSTD_BUNDLED_INC}"'")) lines <- gsub(" -I../../../zstd", "", lines, fixed = TRUE);
              out_file <- file("src/blosc/lib/blosc-1.20.1/Makefile", open="wb");
              writeLines(lines, con = out_file, sep = "\n");
              close(out_file);'
@@ -27,24 +57,24 @@ esac
 "${R_HOME}/bin${R_ARCH_BIN}/Rscript.exe" -e \
       'lines <- gsub("@M?AVX2[A-Z_]*@", "", readLines("src/blosc/Makefile.in"));
        lines <- gsub("@M?SSE2[A-Z_]*@", "", lines);
-       lines <- gsub("@BLOSC_INCLUDE@", "-I./lib/blosc-1.20.1", lines, fixed = TRUE);
-       lines <- gsub("@BLOSC_LIB@", "./libblosc.a", lines, fixed = TRUE);
-       lines <- gsub("@ZSTD_LIB@", "../zstd/libzstd.a", lines, fixed = TRUE);
-       lines <- gsub("@BUILD_BLOSC@", "libblosc.a", lines, fixed = TRUE);
+       lines <- gsub("@BLOSC_INCLUDE@", "'"${BLOSC_INCL}"'", lines, fixed = TRUE);
+       lines <- gsub("@BLOSC_LIB@", "'"${BLOSC_LIBFLAG}"'", lines, fixed = TRUE);
+       lines <- gsub("@ZSTD_LIB@", "'"${ZSTD_LIBFLAG}"'", lines, fixed = TRUE);
+       lines <- gsub("@BUILD_BLOSC@", "'"${BUILD_BLOSC}"'", lines, fixed = TRUE);
        out_file <- file("src/blosc/Makefile", open="wb");
        writeLines(lines, con = out_file);
        close(out_file);'
              
 "${R_HOME}/bin${R_ARCH_BIN}/Rscript.exe" -e \
-      'lines <- gsub("@ZSTD_INCLUDE@", "-I. -Icommon", readLines("src/zstd/Makefile.in"), fixed = TRUE);
-       lines <- gsub("@ZSTD_LIB@", "libzstd.a", lines, fixed = TRUE);
-       lines <- gsub("@BUILD_ZSTD@", "libzstd.a", lines, fixed = TRUE);
+      'lines <- gsub("@ZSTD_INCLUDE@", "'"${ZSTD_INCL}"'", readLines("src/zstd/Makefile.in"), fixed = TRUE);
+       lines <- gsub("@ZSTD_LIB@", "'"${ZSTD_LIBFLAG}"'", lines, fixed = TRUE);
+       lines <- gsub("@BUILD_ZSTD@", "'"${BUILD_ZSTD}"'", lines, fixed = TRUE);
        out_file <- file("src/zstd/Makefile", open="wb");
        writeLines(lines, con = out_file, sep = "\n");
        close(out_file);'
        
 "${R_HOME}/bin${R_ARCH_BIN}/Rscript.exe" -e \
-      'lines <- gsub("@ZSTD_LIB@", "../zstd/libzstd.a", readLines("src/vbz/Makefile.in"), fixed = TRUE);
+      'lines <- gsub("@ZSTD_LIB@", "'"${ZSTD_LIBFLAG}"'", readLines("src/vbz/Makefile.in"), fixed = TRUE);
        out_file <- file("src/vbz/Makefile", open="wb");
        writeLines(lines, con = out_file, sep = "\n");
        close(out_file);'
@@ -57,6 +87,7 @@ esac
        
 "${R_HOME}/bin${R_ARCH_BIN}/Rscript.exe" -e \
       'lines <- gsub("@VBZ_FLAGS@", "'"${VBZ_FLAGS}"'", readLines("src/vbz/vbz/Makefile.in"), fixed = TRUE);
+       if (!nzchar("'"${ZSTD_BUNDLED_INC}"'")) lines <- gsub(" -I../../zstd/", "", lines, fixed = TRUE);
        out_file <- file("src/vbz/vbz/Makefile", open="wb");
        writeLines(lines, con = out_file, sep = "\n");
        close(out_file);'
